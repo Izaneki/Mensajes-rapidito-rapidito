@@ -1,0 +1,6 @@
+{
+  "name": "Mensajes Rápidos //",
+  "description": "Extensión y gestor minimalista de respuestas rápidas con // para WhatsApp Web y Facebook",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
