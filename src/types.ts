@@ -1,6 +1,10 @@
+/** Respuesta persistida. Las dos fechas usan milisegundos desde la época Unix. */
 export interface QuickMessage {
+  /** Identifica la fila al editar o eliminar, incluso si cambia el atajo. */
   id: string;
-  shortcut: string; // The command name without leading slashes, e.g. "saludo"
+  /** Nombre sin las barras iniciales. La importación combina por este campo. */
+  shortcut: string;
+  /** Texto plano, con los saltos de línea que se insertan en el chat. */
   content: string;
   createdAt: number;
   updatedAt: number;

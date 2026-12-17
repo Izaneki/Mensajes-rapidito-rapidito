@@ -2,6 +2,7 @@ import { QuickMessage } from '../types';
 
 const STORAGE_KEY = 'quick_messages_items_v1';
 
+/** Lee el catálogo del origen web actual. Si no es un arreglo legible, devuelve una lista vacía. */
 export function getStoredMessages(): QuickMessage[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -18,6 +19,7 @@ export function getStoredMessages(): QuickMessage[] {
   }
 }
 
+/** Guarda el catálogo del gestor. La extensión tiene su propia copia en chrome.storage.local. */
 export function saveStoredMessages(messages: QuickMessage[]): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
@@ -26,11 +28,12 @@ export function saveStoredMessages(messages: QuickMessage[]): void {
   }
 }
 
+/** Normaliza el nombre para comparar atajos. Conserva los espacios interiores. */
 export function cleanShortcut(input: string): string {
-  // Remove spaces and any leading slashes (e.g. "//saludo" -> "saludo")
   return input.trim().replace(/^\/+/, '').toLowerCase();
 }
 
+/** Descarga todas las respuestas recibidas en el formato que acepta el panel de Chrome. */
 export function exportMessagesToJson(messages: QuickMessage[]): void {
   const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(messages, null, 2));
   const downloadAnchor = document.createElement('a');
@@ -41,6 +44,12 @@ export function exportMessagesToJson(messages: QuickMessage[]): void {
   downloadAnchor.remove();
 }
 
+/**
+ * Combina por nombre normalizado y devuelve primero las respuestas más recientes.
+ * La última fila válida de cada nombre aporta el texto. Los contadores registran
+ * operaciones, así que dos filas del mismo nombre pueden sumar un alta y una edición.
+ * @throws Si la raíz del JSON no es un arreglo.
+ */
 export function mergeMessages(
   current: QuickMessage[],
   incoming: unknown[]

@@ -9,6 +9,7 @@ interface MessageCardProps {
   onCopied: (text: string) => void;
 }
 
+/** Presenta una respuesta y delega la edición y el borrado confirmado en el gestor. */
 export const MessageCard: React.FC<MessageCardProps> = ({
   message,
   onEdit,

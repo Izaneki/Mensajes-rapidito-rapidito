@@ -9,6 +9,7 @@ interface InstallExtensionModalProps {
   messages: QuickMessage[];
 }
 
+/** Descarga una copia del catálogo actual junto con la extensión y explica cómo cargarla en Chrome. */
 export const InstallExtensionModal: React.FC<InstallExtensionModalProps> = ({
   isOpen,
   onClose,
@@ -119,13 +120,11 @@ export const InstallExtensionModal: React.FC<InstallExtensionModalProps> = ({
           <div className="bg-emerald-50 border border-emerald-200/80 rounded-xl p-3 text-emerald-900 space-y-1">
             <div className="font-bold text-xs flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Novedades en la versión 1.3.9 (Detección instantánea de // y precarga automática):</span>
+              <span>Novedades de la versión 1.3.10</span>
             </div>
             <ul className="list-disc list-inside space-y-0.5 text-[11px] text-emerald-800 ml-1">
-              <li><strong>Detección instantánea de <code className="font-mono bg-emerald-100/70 px-1 rounded font-bold">//</code>:</strong> Los atajos se precargan directamente en segundo plano (Service Worker) desde el primer segundo. Al escribir <code className="font-mono bg-emerald-100/70 px-1 rounded font-bold">//</code> o <code className="font-mono bg-emerald-100/70 px-1 rounded font-bold">//atajo</code> en Facebook Messenger o WhatsApp, el menú se despliega de inmediato.</li>
-              <li><strong>Cero repeticiones (mensaje exacto 1 sola vez):</strong> Inserción nativa de una sola pasada en el motor Lexical de Facebook, sin duplicar ni triplicar el texto.</li>
-              <li><strong>Eliminación garantizada de '//' al final:</strong> Borrado atómico por backspace antes de insertar, sin dejar símbolos residuales como <code className="font-mono bg-emerald-100/70 px-1 rounded font-bold">//</code> o <code className="font-mono bg-emerald-100/70 px-1 rounded font-bold">/</code>.</li>
-              <li><strong>Posicionamiento adaptativo de alta visibilidad:</strong> El menú flotante calcula el espacio vertical para abrirse cómodamente arriba o abajo sin salirse de la pantalla ni tapar el chat.</li>
+              <li>Al elegir una respuesta, esta sustituye a <code>//</code> y al texto del atajo.</li>
+              <li>Se conservan los enlaces y el texto que escribiste antes y después del atajo.</li>
             </ul>
           </div>
 

@@ -1,0 +1,14 @@
+[
+  {
+    "shortcut": "saludo",
+    "content": "¿Cómo puedo ayudarte?"
+  },
+  {
+    "shortcut": "horario",
+    "content": "Nuestro horario de atención es de lunes a viernes.\n\nMañana abrimos a las 9."
+  },
+  {
+    "shortcut": "catalogo",
+    "content": "Puedes consultar el catálogo en https://example.org/catalogo/"
+  }
+]

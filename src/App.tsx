@@ -7,6 +7,7 @@ import { MessageFormModal } from './components/MessageFormModal';
 import { ShortcutTester } from './components/ShortcutTester';
 import { InstallExtensionModal } from './components/InstallExtensionModal';
 
+/** Mantiene la lista completa del gestor. La búsqueda solo filtra las tarjetas visibles. */
 export default function App() {
   const [messages, setMessages] = useState<QuickMessage[]>(() => getStoredMessages());
   const [searchQuery, setSearchQuery] = useState('');
