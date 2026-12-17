@@ -8,6 +8,8 @@ interface ShortcutTesterProps {
 
 type SimulatorPlatform = 'whatsapp' | 'facebook';
 
+const shortcutPattern = /(?:^|\s)(\/{1,2})([^\s/]*)$/;
+
 export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
   const [platform, setPlatform] = useState<SimulatorPlatform>('whatsapp');
   const [testText, setTestText] = useState('');
@@ -26,16 +28,6 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
   const suggestionsListRef = useRef<HTMLDivElement>(null);
   const isInsertingRef = useRef(false);
   const lastInsertTimeRef = useRef(0);
-  const triggerDebounceTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Limpiar temporizadores al desmontar
-  useEffect(() => {
-    return () => {
-      if (triggerDebounceTimerRef.current) {
-        clearTimeout(triggerDebounceTimerRef.current);
-      }
-    };
-  }, []);
 
   // Función unificada para evaluar triggers ('//' o '/') y desplegar sugerencias
   const evaluateTriggers = (currentVal: string, cursorPos: number) => {
@@ -48,7 +40,7 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
 
     const textBeforeCursor = currentVal.substring(0, cursorPos);
     // Buscar trigger '//' o '/' precedido por inicio de texto, espacio o salto de línea
-    const triggerMatch = textBeforeCursor.match(/(?:^|[\s\n])(\/{1,2})([^\s\n]*)$/);
+    const triggerMatch = textBeforeCursor.match(shortcutPattern);
 
     if (triggerMatch) {
       const slashes = triggerMatch[1]; // "//" o "/"
@@ -82,25 +74,10 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
     setSuggestions([]);
   };
 
-  // Debounce robusto para la detección de '//' y escritura
-  const scheduleTriggerDetection = (val: string, cursor: number, delay = 60) => {
-    if (triggerDebounceTimerRef.current) {
-      clearTimeout(triggerDebounceTimerRef.current);
-    }
-    triggerDebounceTimerRef.current = setTimeout(() => {
-      evaluateTriggers(val, cursor);
-    }, delay);
-  };
-
-  // Sincronización ante cambios de atajos o texto
+  // Actualizar las sugerencias antes de que Enter pueda enviar el atajo al chat.
   useEffect(() => {
-    if (isInsertingRef.current || Date.now() - lastInsertTimeRef.current < 450) {
-      return;
-    }
     const ta = textareaRef.current;
-    const curVal = ta ? ta.value : testText;
-    const curPos = ta && ta.selectionEnd !== null ? ta.selectionEnd : curVal.length;
-    scheduleTriggerDetection(curVal, curPos, 60);
+    if (ta) evaluateTriggers(ta.value, ta.selectionEnd);
   }, [testText, messages]);
 
   const insertMessage = (message: QuickMessage) => {
@@ -112,13 +89,7 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
     isInsertingRef.current = true;
     lastInsertTimeRef.current = now;
 
-    // 1. Cancelar cualquier debounce de sugerencias pendiente
-    if (triggerDebounceTimerRef.current) {
-      clearTimeout(triggerDebounceTimerRef.current);
-      triggerDebounceTimerRef.current = null;
-    }
-
-    // 2. Ocultar y vaciar de inmediato el menú de sugerencias para que no permanezca visible
+    // Ocultar las sugerencias mientras se sustituye el atajo.
     setShowSuggestions(false);
     setCurrentQuery('');
     setSuggestions([]);
@@ -131,64 +102,25 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
     const textBeforeCursor = currentVal.substring(0, cursorPos);
     const textAfterCursor = currentVal.substring(cursorPos);
 
-    // 3. Localizar el buffer que contiene '//' o '/' y el texto del atajo
-    const triggerMatch = textBeforeCursor.match(/(^|[\s\n])(\/{1,}\s*[^\s\n]*)$/);
-
-    let before = textBeforeCursor;
-    let after = textAfterCursor;
-
-    if (triggerMatch) {
-      const leadingSpace = triggerMatch[1]; // '' o ' ' o '\n'
-      const matchedLength = triggerMatch[0].length;
-      const replaceStart = textBeforeCursor.length - matchedLength + leadingSpace.length;
-      before = textBeforeCursor.substring(0, replaceStart);
-    } else {
-      // Respaldo exhaustivo: buscar la última barra
-      const lastSlashIdx = Math.max(textBeforeCursor.lastIndexOf('//'), textBeforeCursor.lastIndexOf('/'));
-      if (lastSlashIdx !== -1) {
-        before = textBeforeCursor.substring(0, lastSlashIdx);
-        after = textAfterCursor.replace(/^[a-zA-Z0-9_\-áéíóúñÁÉÍÓÚÑ]*/, '');
-      }
+    const triggerMatch = textBeforeCursor.match(shortcutPattern);
+    if (!triggerMatch) {
+      isInsertingRef.current = false;
+      return;
     }
 
-    // 4. ELIMINAR COMPLETAMENTE CUALQUIER '//', '/' O SÍMBOLOS RESIDUALES DEL BUFFER
-    // Limpiar final de before (remover barras o espacios de acceso rápido)
-    before = before.replace(/[\s\t]*\/+[\s\t]*$/, '');
-    if (before.length > 0 && !/[\s\n]$/.test(before)) {
-      before = before + ' ';
-    }
-
-    // Limpiar inicio de after (remover barras residuales)
-    after = after.replace(/^[\s\t]*\/+[\s\t]*/, '');
-
-    const cleanContent = message.content;
-    let remainder = after;
-    // Espacio de separación automático y limpio tras el contenido insertado
-    if (!cleanContent.endsWith(' ') && !cleanContent.endsWith('\n')) {
-      if (!remainder || (!remainder.startsWith(' ') && !remainder.startsWith('\n'))) {
-        remainder = remainder ? ' ' + remainder : ' ';
-      }
-    }
-
-    const newText = before + cleanContent + remainder;
-
-    // 5. Actualizar estado de React Y valor directo en el DOM del textarea
+    // Sustituir solo el atajo, sin tocar enlaces ni barras del resto del borrador.
+    const start = cursorPos - triggerMatch[1].length - triggerMatch[2].length;
+    const before = textBeforeCursor.slice(0, start);
+    const separator = /\s$/.test(message.content) || /^\s/.test(textAfterCursor) ? '' : ' ';
+    const inserted = message.content + separator;
+    const newText = before + inserted + textAfterCursor;
     setTestText(newText);
-    if (textareaRef.current) {
-      textareaRef.current.value = newText;
+    if (textarea) {
+      textarea.value = newText;
+      textarea.focus();
+      const targetCursor = start + inserted.length;
+      textarea.setSelectionRange(targetCursor, targetCursor);
     }
-
-    // 6. Posicionar el cursor justo al final del texto insertado
-    const targetCursor = before.length + cleanContent.length + (remainder.startsWith(' ') ? 1 : 0);
-    setTimeout(() => {
-      if (textareaRef.current) {
-        textareaRef.current.focus();
-        textareaRef.current.value = newText;
-        textareaRef.current.setSelectionRange(targetCursor, targetCursor);
-      }
-    }, 20);
-
-    // 7. Liberar el candado de inserción
     setTimeout(() => {
       isInsertingRef.current = false;
     }, 450);
@@ -252,9 +184,9 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
       const cursorPos = textarea && textarea.selectionEnd !== null ? textarea.selectionEnd : currentVal.length;
       const textBeforeCursor = currentVal.substring(0, cursorPos);
 
-      const match = textBeforeCursor.match(/(?:^|[\s\n])\/{1,2}([a-zA-Z0-9_\-áéíóúñÁÉÍÓÚÑ]+)$/);
-      if (match) {
-        const query = match[1].toLowerCase();
+      const match = textBeforeCursor.match(shortcutPattern);
+      if (match && match[2]) {
+        const query = match[2].toLowerCase();
         const matched = messages.find((m) => m.shortcut.toLowerCase() === query);
         if (matched) {
           e.preventDefault();
@@ -277,16 +209,6 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
       e.preventDefault();
       handleSendMessage();
       return;
-    }
-
-    // 4. Lógica de debounce en keydown para la detección de '//'
-    // Al presionar '/' o modificar texto, programamos la detección con debounce para evitar
-    // conflictos o aperturas duplicadas mientras el usuario escribe el doble '//'
-    if (e.key === '/' || e.key === 'Backspace' || e.key === 'Delete') {
-      const ta = textareaRef.current;
-      if (ta) {
-        scheduleTriggerDetection(ta.value, ta.selectionEnd ?? ta.value.length, 70);
-      }
     }
   };
 
@@ -523,11 +445,7 @@ export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
               ref={textareaRef}
               rows={2}
               value={testText}
-              onChange={(e) => {
-                const val = e.target.value;
-                setTestText(val);
-                scheduleTriggerDetection(val, e.target.selectionEnd ?? val.length, 60);
-              }}
+              onChange={(e) => setTestText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={
                 messages.length > 0

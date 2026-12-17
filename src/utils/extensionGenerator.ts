@@ -5,12 +5,11 @@ export async function generateChromeExtensionZip(messages: QuickMessage[]): Prom
   const zip = new JSZip();
 
   // 1. manifest.json (Manifest V3)
-  // 1. manifest.json (Manifest V3)
   const manifest = {
     manifest_version: 3,
     name: "Mensajes Rápidos // - WhatsApp & Facebook",
-    version: "1.3.9",
-    description: "Respuestas rápidas para clientes en WhatsApp Web y Facebook escribiendo //. Detección ultra-confiable de //, inserción limpia sin repetición ni // residual.",
+    version: "1.3.10",
+    description: "Escribe // en WhatsApp Web o Facebook y elige una respuesta rápida para reemplazar el atajo.",
     permissions: ["storage"],
     action: {
       default_popup: "popup.html",
@@ -41,7 +40,7 @@ export async function generateChromeExtensionZip(messages: QuickMessage[]): Prom
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
 
   // 1.5. background.js - Service worker to guarantee storage is seeded on install/update
-  const backgroundJs = `// Background Service Worker para Mensajes Rápidos // v1.3.9
+  const backgroundJs = `// Background Service Worker para Mensajes Rápidos // v${manifest.version}
 const DEFAULT_MESSAGES = ${JSON.stringify(messages)};
 
 chrome.runtime.onInstalled.addListener(function() {
@@ -57,14 +56,13 @@ chrome.runtime.onInstalled.addListener(function() {
   zip.file('background.js', backgroundJs);
 
   // 2. content.js - WhatsApp Web & Facebook content script with Facebook Lexical insertion and adaptive positioning
-  const contentJs = `// Extensión Mensajes Rápidos // para WhatsApp y Facebook v1.3.9
+  const contentJs = `// Extensión Mensajes Rápidos // para WhatsApp y Facebook v${manifest.version}
 (function() {
   const DEFAULT_MESSAGES = ${JSON.stringify(messages)};
   let quickMessages = Array.isArray(DEFAULT_MESSAGES) && DEFAULT_MESSAGES.length > 0 ? DEFAULT_MESSAGES : [];
   let currentMatches = [];
   let selectedIndex = 0;
   let currentTarget = null;
-  let currentTypedQuery = '';
   let isExecutingInsert = false;
   let isSuppressingMenu = false;
   let suppressTimer = null;
@@ -267,53 +265,19 @@ chrome.runtime.onInstalled.addListener(function() {
     });
   }
 
-  // Localiza con total seguridad el elemento editable (Facebook Messenger, WhatsApp Web, Marketplace)
   function findValidEditor(target) {
-    if (target) {
-      if (target.nodeType === Node.TEXT_NODE) target = target.parentElement;
-      if (target) {
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return target;
-        const closestEditable = target.closest ? target.closest('[contenteditable="true"], [role="textbox"], [data-lexical-editor="true"]') : null;
-        if (closestEditable) return closestEditable;
-        if (target.isContentEditable || (target.getAttribute && target.getAttribute('contenteditable') === 'true')) return target;
-      }
-    }
-
-    const active = document.activeElement;
-    if (active) {
-      let act = active;
-      if (act.nodeType === Node.TEXT_NODE) act = act.parentElement;
-      if (act) {
-        if (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') return act;
-        const closestEditable = act.closest ? act.closest('[contenteditable="true"], [role="textbox"], [data-lexical-editor="true"]') : null;
-        if (closestEditable) return closestEditable;
-        if (act.isContentEditable || (act.getAttribute && act.getAttribute('contenteditable') === 'true')) return act;
-      }
-    }
-
-    // Selectores directos de Facebook Messenger, Meta Business Suite y WhatsApp Web
-    const fbOrWa = document.querySelector('div[role="textbox"][contenteditable="true"]') ||
-                   document.querySelector('div[data-lexical-editor="true"][contenteditable="true"]') ||
-                   document.querySelector('div[aria-label="Mensaje"][contenteditable="true"]') ||
-                   document.querySelector('div[aria-label="Message"][contenteditable="true"]') ||
-                   document.querySelector('div[aria-label*="mensaje" i][contenteditable="true"]') ||
-                   document.querySelector('footer div[contenteditable="true"]') ||
-                   document.querySelector('div[contenteditable="true"]');
-    if (fbOrWa) return fbOrWa;
-
-    return target || active;
+    if (!target || !target.closest) return null;
+    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return target;
+    return target.closest('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]');
   }
 
-  function showFloatingMenu(target, query, matches) {
+  function showFloatingMenu(editor, query, matches) {
     if (isSuppressingMenu) return;
     if (!matches || matches.length === 0) {
       hideFloatingMenu();
       return;
     }
-
-    const editor = findValidEditor(target) || target;
     currentTarget = editor;
-    currentTypedQuery = query;
     currentMatches = matches;
     if (selectedIndex >= matches.length) {
       selectedIndex = 0;
@@ -397,214 +361,89 @@ chrome.runtime.onInstalled.addListener(function() {
     menu.style.display = 'flex';
   }
 
-  function executeInsert(item, appendSpace) {
-    if (!item) return;
-    const now = Date.now();
-    if (isExecutingInsert || now - lastInsertTimestamp < 450) return;
-    isExecutingInsert = true;
-    lastInsertTimestamp = now;
+  // Lee el atajo y sus límites juntos. Los caracteres invisibles cuentan para el
+  // rango original, pero no para buscar la respuesta.
+  function readShortcut(editor) {
+    const plain = editor.tagName === 'INPUT' || editor.tagName === 'TEXTAREA';
+    let text = '';
+    let range;
+    const parts = [];
 
-    // 1. Limpiar inmediatamente el buffer de búsqueda y suprimir reapertura
-    const query = currentTypedQuery || '';
-    currentTypedQuery = '';
-    currentMatches = [];
-    selectedIndex = 0;
-    suppressMenuTemporarily(850);
+    if (plain) {
+      if (editor.selectionEnd == null || editor.selectionStart !== editor.selectionEnd) return null;
+      text = editor.value.slice(0, editor.selectionEnd);
+    } else {
+      const selection = window.getSelection();
+      if (!selection || !selection.rangeCount || !selection.isCollapsed ||
+          !editor.contains(selection.focusNode)) return null;
 
-    const textToInsert = item.content + (appendSpace ? ' ' : '');
-    const editor = findValidEditor(currentTarget);
-
-    if (editor) {
-      insertTextIntoEditor(editor, query, textToInsert);
+      range = selection.getRangeAt(0).cloneRange();
+      range.setStart(editor, 0);
+      // El comando puede estar repartido entre varios spans de una misma línea.
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode()) && range.comparePoint(node, 0) <= 0) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const end = node === range.endContainer ? range.endOffset : node.length;
+          parts.push({ node, start: text.length });
+          text += node.data.slice(0, end);
+        } else if (['BR', 'P', 'DIV', 'LI'].includes(node.tagName) || node.contentEditable === 'false') {
+          text = '';
+          parts.length = 0;
+        }
+      }
     }
 
-    hideFloatingMenu();
-
-    setTimeout(function() {
-      isExecutingInsert = false;
-    }, 450);
+    const match = text.match(/(?:^|\\s)[\\u200B-\\u200F\\uFEFF]*(\\/[\\u200B-\\u200F\\uFEFF]*\\/?[a-zA-Z0-9_áéíóúÁÉÍÓÚñÑ\\u200B-\\u200F\\uFEFF-]*[ \\t\\u00A0]*)$/);
+    if (!match) return null;
+    const token = match[1].replace(/[\\u200B-\\u200F\\uFEFF]/g, '').trimEnd();
+    if (token === '/') return null;
+    const query = token.replace(/^\\/+/, '').toLowerCase();
+    const start = text.length - match[1].length;
+    if (range) {
+      const part = parts.findLast(function(p) { return p.start <= start; });
+      range.setStart(part.node, start - part.start);
+    }
+    return { query, start, end: text.length, range };
   }
 
-  function insertTextIntoEditor(editor, query, replacement) {
-    if (!editor) return;
+  function executeInsert(item, appendSpace, editor = currentTarget, shortcut = readShortcut(editor)) {
+    if (!item || isExecutingInsert || Date.now() - lastInsertTimestamp < 450) return;
+    suppressMenuTemporarily(850);
+    if (!shortcut) return;
 
-    // 1. Caso estándar: <input> o <textarea>
-    if (editor.tagName === 'INPUT' || editor.tagName === 'TEXTAREA') {
-      const val = editor.value || '';
-      const selEnd = editor.selectionEnd !== undefined ? editor.selectionEnd : val.length;
-      const textBefore = val.slice(0, selEnd);
-      const textAfter = val.slice(selEnd);
-
-      const triggerMatch = textBefore.match(/(^|[\\s\\r\\n])(\\/{1,}[\\s]*[^\\s\\r\\n]*)$/);
-      let before = textBefore;
-      let after = textAfter;
-
-      if (triggerMatch) {
-        const leadingSpace = triggerMatch[1];
-        const replaceStart = textBefore.length - triggerMatch[0].length + leadingSpace.length;
-        before = textBefore.slice(0, replaceStart);
-      } else {
-        const lastSlashIdx = Math.max(textBefore.lastIndexOf('//'), textBefore.lastIndexOf('/'));
-        if (lastSlashIdx !== -1) {
-          const fromSlash = textBefore.substring(lastSlashIdx);
-          const tokenMatch = fromSlash.match(/^\\/{1,}[^\\s\\r\\n]*/);
-          const tokenLen = tokenMatch ? tokenMatch[0].length : 1;
-          before = textBefore.slice(0, lastSlashIdx);
-          after = textBefore.slice(lastSlashIdx + tokenLen) + textAfter;
-        }
-      }
-
-      // Eliminar cualquier '/' o '//' residual y espacios al final de 'before'
-      before = before.replace(/[\\s\\t]*\\/+[\\s\\t]*$/, '');
-      if (before.length > 0 && !/[\\s\\r\\n]$/.test(before)) {
-        before = before + ' ';
-      }
-      after = after.replace(/^[\\s\\t]*\\/+[\\s\\t]*/, '');
-
-      editor.value = before + replacement + after;
-      const newPos = before.length + replacement.length;
-      editor.setSelectionRange(newPos, newPos);
-      editor.dispatchEvent(new Event('input', { bubbles: true }));
-      editor.dispatchEvent(new Event('change', { bubbles: true }));
-      return;
-    }
-
-    // 2. Caso contenteditable (Facebook Messenger & WhatsApp Web - Lexical / Draft.js / React)
-    if (typeof editor.focus === 'function') {
-      try { editor.focus(); } catch(e) {}
-    }
-
-    // PASO A: Determinar exactamente cuántos caracteres borrar hacia atrás (los slashes '//' o '/' y el query escrito)
-    let charsToDelete = 2 + (query ? query.length : 0);
+    isExecutingInsert = true;
+    lastInsertTimestamp = Date.now();
+    const replacement = item.content + (appendSpace ? ' ' : '');
     try {
-      const sel = window.getSelection();
-      if (sel && sel.anchorNode) {
-        const textInNode = sel.anchorNode.textContent || '';
-        const offset = sel.anchorOffset;
-        const sub = textInNode.slice(0, offset);
-        const match = sub.match(/(\\/{1,2})([^\\s\\u00A0\\r\\n]*)(\\s*)$/);
-        if (match) {
-          charsToDelete = match[1].length + match[2].length + match[3].length;
-        }
+      if (!shortcut.range) {
+        editor.setRangeText(replacement, shortcut.start, shortcut.end, 'end');
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: replacement }));
+        editor.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
       }
-    } catch(e) {}
 
-    // PASO B: Borrado nativo hacia atrás mediante document.execCommand('delete')
-    for (let c = 0; c < charsToDelete; c++) {
-      try {
-        document.execCommand('delete', false, null);
-      } catch(e) {}
-    }
+      // Sincronizar la selección con el modelo del chat antes de sustituir el atajo.
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(shortcut.range);
+      document.dispatchEvent(new Event('selectionchange'));
 
-    // PASO C: Limpieza exhaustiva en el DOM para asegurar que NO quede ningún '//' o '/' residual antes de insertar
-    try {
-      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null, false);
-      let tNode;
-      while ((tNode = walker.nextNode())) {
-        if (tNode.textContent && /\\/{1,2}[^\\s\\u00A0\\r\\n]*\\s*$/.test(tNode.textContent)) {
-          tNode.textContent = tNode.textContent.replace(/\\/{1,2}[^\\s\\u00A0\\r\\n]*\\s*$/, '');
-        }
+      if (editor.hasAttribute('data-lexical-editor')) {
+        const data = new DataTransfer();
+        data.setData('text/plain', replacement);
+        const paste = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+        if (!editor.dispatchEvent(paste)) return;
       }
-    } catch(e) {}
 
-    // PASO D: Inserción ÚNICA nativa línea por línea con Shift+Enter / insertLineBreak
-    let nativeSuccess = false;
-    const lines = replacement.split(/\\r?\\n/);
-    try {
+      // insertLineBreak conserva las líneas vacías sin crear párrafos adicionales.
+      const lines = replacement.split(/\\r?\\n/);
       for (let i = 0; i < lines.length; i++) {
-        if (i > 0) {
-          const brOk = document.execCommand('insertLineBreak', false, null);
-          if (!brOk) {
-            document.execCommand('insertText', false, '\\n');
-          }
-        }
-        if (lines[i].length > 0) {
-          const ok = document.execCommand('insertText', false, lines[i]);
-          if (ok) nativeSuccess = true;
-        } else if (i === 0 && lines.length > 1) {
-          nativeSuccess = true;
-        }
+        if (i > 0) document.execCommand('insertLineBreak');
+        if (lines[i]) document.execCommand('insertText', false, lines[i]);
       }
-    } catch(e) {
-      nativeSuccess = false;
-    }
-
-    // PASO E: Respaldo de inserción estricto (SOLO si document.execCommand no insertó nada en el editor)
-    const editorTextAfter = editor.textContent || '';
-    const firstLine = lines[0] || '';
-    const isAlreadyInserted = nativeSuccess && (!firstLine || editorTextAfter.includes(firstLine));
-
-    if (!isAlreadyInserted) {
-      try {
-        let deepest = editor;
-        while (deepest.lastElementChild) {
-          deepest = deepest.lastElementChild;
-        }
-        if (deepest.tagName === 'BR' && deepest.parentElement) {
-          const span = document.createElement('span');
-          span.setAttribute('data-lexical-text', 'true');
-          span.textContent = replacement;
-          deepest.parentElement.replaceChild(span, deepest);
-        } else {
-          const span = document.createElement('span');
-          span.setAttribute('data-lexical-text', 'true');
-          span.textContent = replacement;
-          editor.appendChild(span);
-        }
-      } catch(e) {}
-    }
-
-    // PASO F: Verificación y eliminación estricta de cualquier '//' o '/' que haya podido quedar al final
-    try {
-      const postWalker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null, false);
-      let lastTextNode = null;
-      let curr;
-      while ((curr = postWalker.nextNode())) {
-        if (curr.textContent && curr.textContent.trim().length > 0) {
-          lastTextNode = curr;
-        }
-      }
-      if (lastTextNode && lastTextNode.textContent) {
-        if (/\\/{1,2}\\s*$/.test(lastTextNode.textContent)) {
-          lastTextNode.textContent = lastTextNode.textContent.replace(/\\/{1,2}\\s*$/, '');
-        }
-      }
-    } catch(e) {}
-
-    // PASO G: Ubicar cursor al final del texto insertado
-    try {
-      const sel = window.getSelection();
-      if (sel) {
-        const endRange = document.createRange();
-        endRange.selectNodeContents(editor);
-        endRange.collapse(false);
-        sel.removeAllRanges();
-        sel.addRange(endRange);
-      }
-    } catch(e) {}
-
-    // PASO H: Notificar a Facebook y WhatsApp (SIN payload data para evitar duplicar/triplicar la inserción)
-    try {
-      editor.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-    } catch(e) {}
-
-    try {
-      editor.dispatchEvent(new Event('change', { bubbles: true }));
-    } catch(e) {}
-
-    // Evento keyup para activar el botón de enviar en Facebook Messenger
-    try {
-      editor.dispatchEvent(new KeyboardEvent('keyup', {
-        bubbles: true,
-        cancelable: true,
-        key: ' ',
-        code: 'Space',
-        keyCode: 32
-      }));
-    } catch(e) {}
-
-    if (typeof editor.focus === 'function') {
-      try { editor.focus(); } catch(e) {}
+    } finally {
+      isExecutingInsert = false;
     }
   }
 
@@ -626,7 +465,15 @@ chrome.runtime.onInstalled.addListener(function() {
       return;
     }
 
-    const isMenuVisible = floatingMenu && floatingMenu.style.display !== 'none';
+    // Si se confirma antes de los 35 ms, resolver el atajo actual antes de que
+    // el chat pueda enviar el comando o insertar la sugerencia anterior.
+    if (inputDebounceTimer && ['Enter', 'Tab', 'Escape'].includes(e.key)) {
+      clearTimeout(inputDebounceTimer);
+      inputDebounceTimer = null;
+      if (e.key !== 'Escape') processInputEvent(e.target);
+    }
+    const isMenuVisible = floatingMenu && floatingMenu.style.display !== 'none'
+      && currentTarget === findValidEditor(e.target);
 
     if (isMenuVisible) {
       if (e.key === 'ArrowDown') {
@@ -646,7 +493,6 @@ chrome.runtime.onInstalled.addListener(function() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        currentTypedQuery = '';
         hideFloatingMenu();
         return;
       }
@@ -666,56 +512,18 @@ chrome.runtime.onInstalled.addListener(function() {
       const editor = findValidEditor(e.target);
       if (!editor) return;
 
-      const textBefore = extractTextBeforeCursor(editor);
-      const match = textBefore.match(/(?:^|[\\s\\u00A0\\r\\n])\\/{1,2}([a-zA-Z0-9_\\-áéíóúñÁÉÍÓÚÑ]+)$/);
-      if (match) {
-        const query = match[1].toLowerCase();
-        const exactMatch = quickMessages.find(function(m) {
-          return (m.shortcut || '').toLowerCase() === query;
-        });
-
-        if (exactMatch) {
-          e.preventDefault();
-          e.stopPropagation();
-          currentTypedQuery = query;
-          executeInsert(exactMatch, true);
-        }
+      const shortcut = readShortcut(editor);
+      if (!shortcut || !shortcut.query) return;
+      const exactMatch = quickMessages.find(function(m) {
+        return (m.shortcut || '').toLowerCase() === shortcut.query;
+      });
+      if (exactMatch) {
+        e.preventDefault();
+        e.stopPropagation();
+        executeInsert(exactMatch, true, editor, shortcut);
       }
     }
   }, true);
-
-  // Extrae el texto antes del cursor con soporte exhaustivo para Facebook Lexical, WhatsApp y contenteditables
-  function extractTextBeforeCursor(editor) {
-    if (!editor) return '';
-
-    if (editor.tagName === 'INPUT' || editor.tagName === 'TEXTAREA') {
-      const pos = editor.selectionEnd != null ? editor.selectionEnd : editor.value.length;
-      return (editor.value || '').slice(0, pos);
-    }
-
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      try {
-        const range = sel.getRangeAt(0);
-        const preRange = range.cloneRange();
-        preRange.selectNodeContents(editor);
-        preRange.setEnd(range.endContainer, range.endOffset);
-        const str = preRange.toString();
-        if (str !== undefined && str !== null) {
-          return str.replace(/[\\u200B-\\u200D\\uFEFF\\u200E\\u200F]/g, '');
-        }
-      } catch (err) {}
-
-      if (sel.focusNode) {
-        let nodeText = sel.focusNode.textContent || '';
-        const offset = sel.focusOffset != null ? sel.focusOffset : nodeText.length;
-        return nodeText.slice(0, offset).replace(/[\\u200B-\\u200D\\uFEFF\\u200E\\u200F]/g, '');
-      }
-    }
-
-    const raw = (editor.innerText || editor.textContent || '');
-    return raw.replace(/[\\u200B-\\u200D\\uFEFF\\u200E\\u200F]/g, '');
-  }
 
   // Procesar entrada de texto de forma debounced para mostrar sugerencias
   function processInputEvent(rawTarget) {
@@ -730,62 +538,51 @@ chrome.runtime.onInstalled.addListener(function() {
       return;
     }
 
-    const textBefore = extractTextBeforeCursor(editor);
+    const shortcut = readShortcut(editor);
+    if (shortcut && quickMessages.length > 0) {
+      const query = shortcut.query;
+      let filtered = [];
+      if (query.length === 0) {
+        filtered = quickMessages.slice();
+      } else {
+        const startsWith = quickMessages.filter(function(m) {
+          return (m.shortcut || '').toLowerCase().startsWith(query);
+        });
+        const includes = quickMessages.filter(function(m) {
+          const sc = (m.shortcut || '').toLowerCase();
+          const ct = (m.content || '').toLowerCase();
+          return !sc.startsWith(query) && (sc.includes(query) || ct.includes(query));
+        });
+        filtered = startsWith.concat(includes);
+      }
 
-    // Patrón robusto para detectar '//' o '//query' o '// ' o '/query'
-    const triggerMatch = textBefore.match(/(?:^|[\\s\\u00A0\\r\\n])(\\/{1,2})([a-zA-Z0-9_\\-áéíóúÁÉÍÓÚñÑ]*)\\s*$/);
-    if (triggerMatch) {
-      const slashes = triggerMatch[1];
-      const query = (triggerMatch[2] || '').toLowerCase().trim();
-
-      const shouldTrigger = slashes === '//' || query.length > 0;
-      if (shouldTrigger && quickMessages && quickMessages.length > 0) {
-        let filtered = [];
-        if (query.length === 0) {
-          filtered = quickMessages.slice();
-        } else {
-          const startsWith = quickMessages.filter(function(m) {
-            return (m.shortcut || '').toLowerCase().startsWith(query);
-          });
-          const includes = quickMessages.filter(function(m) {
-            const sc = (m.shortcut || '').toLowerCase();
-            const ct = (m.content || '').toLowerCase();
-            return !sc.startsWith(query) && (sc.includes(query) || ct.includes(query));
-          });
-          filtered = startsWith.concat(includes);
-        }
-
-        if (filtered.length > 0) {
-          showFloatingMenu(editor, query, filtered);
-          return;
-        }
+      if (filtered.length > 0) {
+        showFloatingMenu(editor, query, filtered);
+        return;
       }
     }
 
     hideFloatingMenu();
   }
 
-  // Escuchar entrada de texto con debouncing (35ms)
-  document.addEventListener('input', function(e) {
+  function scheduleInputCheck(e) {
     if (isSuppressingMenu || isExecutingInsert) return;
     if (inputDebounceTimer) clearTimeout(inputDebounceTimer);
     const target = e.target;
     inputDebounceTimer = setTimeout(function() {
+      inputDebounceTimer = null;
       processInputEvent(target);
     }, 35);
-  }, true);
+  }
+
+  document.addEventListener('input', scheduleInputCheck, true);
 
   // Escuchar también keyup para garantizar detección cuando se escribe '//' en Facebook / WhatsApp
   document.addEventListener('keyup', function(e) {
-    if (isSuppressingMenu || isExecutingInsert) return;
     if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
       return;
     }
-    if (inputDebounceTimer) clearTimeout(inputDebounceTimer);
-    const target = e.target;
-    inputDebounceTimer = setTimeout(function() {
-      processInputEvent(target);
-    }, 35);
+    scheduleInputCheck(e);
   }, true);
 
   // Cerrar menú al hacer click fuera
@@ -1400,22 +1197,11 @@ chrome.storage.local.get(['quick_messages'], function(res) {
   }
 
   // 6. README.txt
-  const readme = `INSTRUCCIONES PARA ACTUALIZAR EN GOOGLE CHROME (Versión 1.3.9):
-===============================================================
+  const readme = `MENSAJES RÁPIDOS // — Versión ${manifest.version}
 
-NOVEDADES Y CORRECCIONES EN LA VERSIÓN 1.3.9:
-1. DETECCIÓN INSTANTÁNEA Y CONFIABLE DE '//':
-   - Los atajos se precargan directamente en la extensión y se inicializan de forma automática en segundo plano (Service Worker background.js) desde el primer segundo sin necesidad de abrir el popup previamente.
-   - Detección inmediata al tipear '//', '// ' o '//atajo' en cualquier caja de chat de Facebook Messenger, WhatsApp Web y Marketplace.
-   - Compatible con Lexical y Draft.js: filtrado de caracteres invisibles (zero-width spaces) que impedían la detección del '//' en Facebook.
-
-2. CERO REPETICIÓN Y CERO '//' RESIDUALES:
-   - Se mantiene la inserción nativa limpia de un solo paso que evita repetir el mensaje 3 veces.
-   - Eliminación atómica de los slashes ('//') antes de insertar el texto, garantizando que no quede ningún símbolo residual.
-
-3. VISIBILIDAD ÓPTIMA Y NAVEGACIÓN FLUIDA:
-   - Posicionamiento inteligente con cálculo de pantalla para mostrar la lista completa por arriba o por abajo.
-   - Soporte para navegación con flechas ↑ / ↓, selección con Enter y clic directo con el mouse.
+Escribe // o parte del atajo, por ejemplo //sal. Selecciona la respuesta con
+un clic, Enter o Tab. Si escribes el atajo completo, también puedes pulsar
+Espacio. La respuesta sustituye al atajo y conserva el resto del borrador.
 
 PASOS PARA ACTUALIZAR EN CHROME:
 1. Descarga el archivo ZIP desde la aplicación web ("Descargar Extensión .ZIP").
