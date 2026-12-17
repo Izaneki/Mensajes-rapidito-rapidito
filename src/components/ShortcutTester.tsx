@@ -10,6 +10,7 @@ type SimulatorPlatform = 'whatsapp' | 'facebook';
 
 const shortcutPattern = /(?:^|\s)(\/{1,2})([^\s/]*)$/;
 
+/** Mantiene un chat de prueba en memoria. Ambas vistas usan el mismo textarea, sin conexión a los chats reales. */
 export const ShortcutTester: React.FC<ShortcutTesterProps> = ({ messages }) => {
   const [platform, setPlatform] = useState<SimulatorPlatform>('whatsapp');
   const [testText, setTestText] = useState('');

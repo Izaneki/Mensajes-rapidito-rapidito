@@ -1,6 +1,12 @@
 import JSZip from 'jszip';
 import { QuickMessage } from '../types';
 
+/**
+ * Genera en el navegador una extensión Manifest V3 lista para descomprimir.
+ * Las respuestas se incluyen en texto plano en los scripts del ZIP. Para crear
+ * un paquete sin datos personales, pasa un arreglo vacío.
+ * @see docs/arquitectura.md
+ */
 export async function generateChromeExtensionZip(messages: QuickMessage[]): Promise<Blob> {
   const zip = new JSZip();
 

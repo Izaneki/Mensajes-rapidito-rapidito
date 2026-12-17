@@ -9,6 +9,7 @@ interface InstallExtensionModalProps {
   messages: QuickMessage[];
 }
 
+/** Descarga una copia del catálogo actual junto con la extensión y explica cómo cargarla en Chrome. */
 export const InstallExtensionModal: React.FC<InstallExtensionModalProps> = ({
   isOpen,
   onClose,

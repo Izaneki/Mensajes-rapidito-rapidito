@@ -10,6 +10,7 @@ interface MessageFormModalProps {
   onSave: (data: { shortcut: string; content: string }) => void;
 }
 
+/** Comparte la validación entre altas y ediciones. El gestor asigna la identidad y las fechas. */
 export const MessageFormModal: React.FC<MessageFormModalProps> = ({
   isOpen,
   editingMessage,
